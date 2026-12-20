@@ -1,0 +1,6 @@
+interface:
+  display_name: "Production Audit"
+  short_description: "Audit a web project for production readiness: legal, monitoring, HTTPS, database ops, and auth."
+
+policy:
+  allow_implicit_invocation: false

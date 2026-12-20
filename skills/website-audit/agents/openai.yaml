@@ -1,0 +1,6 @@
+interface:
+  display_name: "Website Audit"
+  short_description: "Audit a web project for responsiveness, performance, SEO, validation, security, and animations."
+
+policy:
+  allow_implicit_invocation: false

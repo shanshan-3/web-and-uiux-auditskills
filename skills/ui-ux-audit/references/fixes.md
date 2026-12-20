@@ -11,6 +11,7 @@ Referenced by `ui-ux-audit` SKILL.md. Each section maps to a checklist item and 
 - State & Resilience
 - Onboarding, Help & Flows
 - Accessibility & Visual
+- Laravel / PHP equivalents
 
 ---
 
@@ -35,7 +36,7 @@ async function onSubmit(e: React.FormEvent) {
   }
 }
 ```
-For payments, also send an idempotency key (see `production-audit` fixes, "No payment idempotency keys").
+For payments, also send a stable client-generated `Idempotency-Key` header per checkout attempt and enforce uniqueness server-side.
 
 **Button dimensions change during loading**
 Keep the label in the layout and overlay the spinner:
@@ -140,12 +141,13 @@ useMutation({
 ```
 
 **Name fields reject apostrophes or Unicode**
+Trim whitespace before validation, and allow straight (`'`) and curly (`\u2019`, iOS default) apostrophes:
 ```ts
 // BAD
 /^[A-Za-z]+$/
 
-// GOOD: any letter in any language, combining marks, spaces, apostrophes, hyphens, periods
-/^[\p{L}\p{M}][\p{L}\p{M}' .-]*$/u
+// GOOD: any letter in any language, combining marks, spaces, straight/curly apostrophes, hyphens, periods
+/^[\p{L}\p{M}][\p{L}\p{M}'\u2019 .-]*$/u
 ```
 
 **Missing `autocomplete` attributes**
@@ -187,10 +189,11 @@ function onInvalid(errors: FieldErrors) {
 ```
 
 **Date inputs allow impossible dates**
-```html
-<input type="date" min="2026-01-01" max="2026-12-31" />
+Compute `min` and `max` dynamically in `YYYY-MM-DD` format from the current date for fields such as date of birth or booking dates:
+```tsx
+const today = new Date().toISOString().slice(0, 10);
+<input type="date" min={today} />
 ```
-Compute `min` and `max` from the current date for fields such as date of birth or booking dates.
 
 ---
 
@@ -233,14 +236,30 @@ xhr.send(formData);
 ## State & Resilience
 
 **Multi-step form state not persisted**
-```ts
-useEffect(() => {
-  sessionStorage.setItem('signup-draft', JSON.stringify(values));
-}, [values]);
+Read inside `useEffect` (safe for SSR) and guard writes until hydration completes so initial empty values never overwrite a saved draft:
+```tsx
+const DRAFT_KEY = 'signup-draft';
+const [values, setValues] = useState({ name: '', email: '' });
+const [hydrated, setHydrated] = useState(false);
 
-const initial = JSON.parse(sessionStorage.getItem('signup-draft') ?? '{}');
+useEffect(() => {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = sessionStorage.getItem(DRAFT_KEY);
+    if (raw) setValues((prev) => ({ ...prev, ...JSON.parse(raw) }));
+  } catch {
+    sessionStorage.removeItem(DRAFT_KEY);
+  } finally {
+    setHydrated(true);
+  }
+}, []);
+
+useEffect(() => {
+  if (!hydrated || typeof window === 'undefined') return;
+  sessionStorage.setItem(DRAFT_KEY, JSON.stringify(values));
+}, [values, hydrated]);
 ```
-Never persist passwords or card numbers. Clear the draft after a successful submit.
+Never persist passwords or card numbers. Call `sessionStorage.removeItem(DRAFT_KEY)` after a successful submit.
 
 **Timestamps not UTC**
 ```ts
@@ -317,7 +336,8 @@ useEffect(() => {
 Add the lint rule that catches missing keys, then run the app and clear the browser console on each main page:
 ```bash
 npm install --save-dev eslint-plugin-react
-# .eslintrc: "react/jsx-key": "error"
+# eslint.config.js (ESLint 9+ flat config):
+# rules: { 'react/jsx-key': 'error' }
 ```
 
 ---
@@ -358,4 +378,39 @@ export default function NotFound() {
   );
 }
 ```
-Laravel: create `resources/views/errors/404.blade.php` with the same content.
+
+---
+
+## Laravel / PHP equivalents
+
+**Double-submit lock (Livewire / Blade)**
+```blade
+{{-- Livewire: disables automatically while the action is in flight --}}
+<button type="submit" wire:loading.attr="disabled">
+  Save Changes
+</button>
+
+{{-- Plain Blade: disable on submit --}}
+<form onsubmit="const btn = this.querySelector('[type=submit]'); if (btn.disabled) return false; btn.disabled = true;">
+  ...
+  <button type="submit">Save Changes</button>
+</form>
+```
+
+**Inline accessible form errors (Blade)**
+```blade
+<label for="email">Email</label>
+<input
+  id="email"
+  name="email"
+  type="email"
+  autocomplete="email"
+  @error('email') aria-invalid="true" aria-describedby="email-error" @enderror
+/>
+@error('email')
+  <p id="email-error" role="alert">{{ $message }}</p>
+@enderror
+```
+
+**Custom 404 page**
+Create `resources/views/errors/404.blade.php` with a branded layout, heading, short explanation, and a link back to the homepage (`<a href="{{ url('/') }}">Back to the homepage</a>`).

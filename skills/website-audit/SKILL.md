@@ -1,9 +1,13 @@
 ---
 name: website-audit
 description: |
-  Audits a website codebase and reports which standards are applied or missing, then suggests fixes for each gap. Covers responsiveness, performance, SEO, input validation, and animation quality. Triggers on: "audit the site", "audit this website", "check the website", "run audit", "what's missing". Use when reviewing a web project for responsiveness, performance, SEO, validation, or animation completeness. Secrets, HTTPS, and security headers are covered by production-audit.
+  Audits a web project for responsiveness, performance, SEO, server-side validation, security basics, and animation quality. Manual-only skill invoked explicitly when reviewing a website codebase. Secrets, HTTPS, and security headers are covered by production-audit.
 disable-model-invocation: true
 license: MIT
+compatibility: Read-only audit targeting JS/TS web apps and Laravel/PHP. Manual-only (disable-model-invocation for Claude Code/Copilot; agents/openai.yaml for Codex).
+metadata:
+  author: shanshan
+  version: "1.1"
 ---
 
 Scan the project. For every item in each category below, determine its status and output a report. Read source files, config files, and public assets to verify. Do not assume.
@@ -13,9 +17,9 @@ Scan the project. For every item in each category below, determine its status an
 1. Identify the project root and the stack. Locate `package.json`, `composer.json` or `artisan` (Laravel), `index.html`, or a framework config (`next.config.*`, `vite.config.*`, `astro.config.*`). Note which of these are present: animation libraries (GSAP, Lenis, Three.js), a database or backend service (Supabase, Prisma, Eloquent), and the styling approach (Tailwind, plain CSS, styled-components).
 2. Run each checklist category in order. For each item: read the relevant file(s), determine status, record result.
 3. Output the full report as a markdown table per category (see format below).
-4. After each table, list every Missing and Partial item with a severity and a concrete fix. See [fixes.md](references/fixes.md) for fix templates.
+4. After all category tables, output a single "Fixes (sorted by severity)" list covering every Missing and Partial item with a severity and a concrete fix. See [fixes.md](references/fixes.md) for fix templates.
 5. End the report with a "Manual checks" list covering every item marked Manual.
-6. Done when every item has a status and every gap has a named fix.
+6. Done when every item has a status, every Applied, Missing, and Partial row cites a file and line, every Missing and Partial item has a named fix sorted by severity, and every Manual item appears in the Manual checks list.
 
 ## Rules
 
@@ -25,7 +29,7 @@ Scan the project. For every item in each category below, determine its status an
 - Cite file and line for every Applied, Missing, and Partial result.
 - Do not use emojis in the report.
 
-## Report format
+## Report Format
 
 For each category, output:
 
@@ -71,14 +75,14 @@ Scan: CSS files, Tailwind classes, styled-components, or inline styles for break
 ### 2. Performance & Optimization
 | Item | What to check |
 |---|---|
-| Images in .webp | All `/public` or `/assets` images are `.webp` (not `.jpg`/`.png`) |
+| Images in `.webp` or `.avif` | Content images in `/public` or `/assets` use `.webp` or `.avif` (exclude favicons, `apple-touch-icon`, and `og:image`, which require `.ico`/`.png` for compatibility) |
 | SVGs for icons | Icon imports use `.svg`, not `.png` icon sets |
 | .woff2 fonts only | Font files or `@font-face` declarations use `.woff2`, not `.ttf` or `.otf` |
 | Load only needed font weights | Only declared weights (for example 400, 600) are loaded; no wildcard `font-weight: 100 900` unless it is a variable font |
 | Lazy-loaded images | `<img loading="lazy">` or framework equivalent on below-fold images |
 | Declared aspect ratios / fixed dimensions | Every `<img>` has explicit `width` and `height` or `aspect-ratio` to prevent layout shift (CLS) |
 | Alt text on all images | Every `<img>` has descriptive `alt` text; decorative images use `alt=""` explicitly |
-| Image compression (Cloudinary or equivalent) | Remote images served via a CDN (Cloudinary, Imgix, Next/Image) with auto-compression. Mark N/A if the project has no remote images |
+| Image compression (Cloudinary or equivalent) | Remote images served via a CDN (Cloudinary, Imgix) or local images optimized at build time (`next/image`, Astro Image). Mark N/A if the project has no raster images |
 | Image preloader | Critical above-fold images preloaded via `<link rel="preload">` or equivalent |
 | Style preloading | Critical CSS loaded via `<link rel="preload" as="style">` or inlined in `<head>` |
 
@@ -120,17 +124,17 @@ Scan: API route files, middleware config, DB migration files, Supabase config, f
 ### 5. Animations & Motion
 | Item | What to check |
 |---|---|
-| Scroll trigger animation | GSAP ScrollTrigger or Intersection Observer used; `will-change: transform` declared; animations cleaned up on unmount with `ctx.revert()` |
-| Parallax effect | `transform: translateY()` used, not `top`/`left` (non-composited, causes layout thrash); disabled on mobile |
+| Scroll trigger animation | GSAP ScrollTrigger or Intersection Observer used cleanly; `will-change` used sparingly only on actively animating elements (not applied statically across many nodes) |
+| Parallax effect | Disabled on mobile/low-power devices (composited `transform` usage is checked under GPU-only properties animated) |
 | Horizontal scroll animation | Overflow-x controlled; touch/swipe and keyboard navigation supported; no content clipping |
 | Stacked animation | Z-index layers managed without conflicts; scroll-driven stacking uses `position: sticky` or ScrollTrigger pin |
-| Lenis smooth scroll | Lenis installed and initialized; `lenis.raf()` hooked into animation frame; destroyed on unmount |
-| GSAP animation | GSAP installed; ScrollTrigger plugin registered (`gsap.registerPlugin(ScrollTrigger)`); contexts cleaned up with `ctx.revert()` on unmount |
-| Three.js animation | Resize handler attached and removed on unmount; `cancelAnimationFrame` called on cleanup; `devicePixelRatio` clamped to `Math.min(window.devicePixelRatio, 2)` |
+| Lenis smooth scroll | Lenis installed and initialized; `lenis.raf()` hooked into animation frame |
+| GSAP animation | GSAP installed; ScrollTrigger plugin registered once (`gsap.registerPlugin(ScrollTrigger)`) and scoped via `gsap.context()` or `gsap.matchMedia()` |
+| Three.js animation | Resize handler attached; `devicePixelRatio` clamped to `Math.min(window.devicePixelRatio, 2)` |
 | WebGL animation | Context loss handled (`webglcontextlost` event); graceful fallback for unsupported browsers; hidden or replaced on low-power or mobile devices |
 | `prefers-reduced-motion` respected | All animations check `window.matchMedia('(prefers-reduced-motion: reduce)')` and disable or minimize motion accordingly |
 | GPU-only properties animated | Animations use only `transform` and `opacity`, not `width`, `height`, `top`, `left`, `margin` (triggers layout) |
-| Animation cleanup on unmount | Every animation instance, event listener, and RAF loop is destroyed when the component unmounts (no memory leaks) |
+| Animation cleanup on unmount | Every animation instance, ScrollTrigger context (`ctx.revert()`), Lenis instance (`lenis.destroy()`), event listener, Three.js renderer/resources, and RAF loop is cleaned up on unmount (no memory leaks) |
 
 Mark every animation row N/A when the project has no animation library and no custom animation code. Do not mark `prefers-reduced-motion` N/A if any CSS animation or transition exists.
 
@@ -145,5 +149,5 @@ Use these defaults. Raise or lower a severity only with a stated reason.
 | Severity | Items |
 |---|---|
 | Critical | RLS missing on tables holding user data; no server-side validation on endpoints that write data; raw stack traces returned to clients |
-| High | No rate limiting on public or auth endpoints; no spam protection on public forms; missing title or meta description; missing `robots.txt`, `sitemap.xml`, or canonical tags; images without `width`/`height` or alt text; broken internal links; animation leaks (no cleanup on unmount); missing `prefers-reduced-motion`; layout breakage at a tested viewport |
-| Low | Missing meta author, `favicon.png`, or `og:url`; images not `.webp`; fonts not `.woff2` or extra weights; missing preloads; SVG icon format; non-composited animation properties on small elements |
+| High | No rate limiting on public or auth endpoints; no spam protection on public forms; missing title or meta description; missing `robots.txt`, `sitemap.xml`, or canonical tags; missing `og:title`, `og:description`, `og:image`, or `favicon.ico`; images without `width`/`height` or alt text; broken internal links; 3D or heavy canvas mounted below 1100px; animation leaks (no cleanup on unmount); ScrollTrigger used without registration; WebGL missing `webglcontextlost` handling or fallback; horizontal scroll clipping or inaccessible by keyboard; missing `prefers-reduced-motion`; layout breakage at a tested viewport |
+| Low | Missing meta author, `favicon.png`, or `og:url`; Google Search Console unverified; images not `.webp` or `.avif`; missing lazy loading or image compression/CDN; fonts not `.woff2` or extra weights; missing preloads; SVG icon format; missing `clamp()` fluid scaling; non-composited animation properties on small elements; parallax enabled on mobile; Three.js `devicePixelRatio` unclamped; stacked animation z-index polish; Lenis RAF or scroll-trigger tuning |

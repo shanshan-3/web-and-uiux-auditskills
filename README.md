@@ -16,7 +16,7 @@
 
 Each skill in this repository reads your codebase and reports what is applied and what is missing. Results are structured as evidence tables: every item gets a status and a file path and line reference. Every gap gets a severity and a concrete fix.
 
-All three skills are **user-invoked only** (`disable-model-invocation: true`). Agents that honor that flag run them only when you call them by name, not in the background on every file edit.
+All three skills are **user-invoked only**: `disable-model-invocation: true` in `SKILL.md` for Claude Code and Copilot, and `policy.allow_implicit_invocation: false` in `agents/openai.yaml` for Codex. Agents that honor those flags run them only when you call them by name, not in the background on every file edit.
 
 ```mermaid
 flowchart LR
@@ -78,7 +78,7 @@ Audits a full web project, located from `package.json`, `composer.json`, `index.
 | Category | What Gets Checked |
 |---|---|
 | Responsiveness | Layout across 320px to 1400px, `clamp()` for fluid scaling, 3D canvas not mounted below 1100px |
-| Performance & Optimization | `.webp` images, `.svg` icons, `.woff2` fonts, lazy loading, alt text on all images, layout shift prevention, CDN delivery, preloading |
+| Performance & Optimization | `.webp`/`.avif` content images, `.svg` icons, `.woff2` fonts, lazy loading, alt text on all images, layout shift prevention, CDN/build-time optimization, preloading |
 | SEO | `<title>`, `<meta description>`, Open Graph tags, `favicon.ico`/`.png`, canonical tags, `robots.txt`, `sitemap.xml` |
 | Validation & Security | Broken links, rate-limited API routes, server-side validation, error handling, Supabase RLS, spam protection |
 | Animations & Motion | GSAP `ctx.revert()` cleanup, Lenis lifecycle, Three.js resize and RAF disposal, WebGL context loss handling, GPU-only properties, `prefers-reduced-motion` |
@@ -187,7 +187,7 @@ The agent detects your stack, reads your files, then outputs a table per categor
 | Tablet landscape (768px-1024px) | Manual | Test in browser devtools at 768, 900, and 1024px |
 | Lenis smooth scroll | N/A | Lenis is not installed in this project |
 
-### Fixes
+### Fixes (sorted by severity)
 1. [High] Canvas hidden below 1100px - HeroScene.tsx: mount the canvas only when `(min-width: 1100px)` matches.
 2. [High] Mobile layout - PricingTable.tsx: stack the grid to a single column on mobile.
 
@@ -202,12 +202,15 @@ The agent detects your stack, reads your files, then outputs a table per categor
 skills/
   ui-ux-audit/
     SKILL.md
+    agents/openai.yaml
     references/fixes.md
   website-audit/
     SKILL.md
+    agents/openai.yaml
     references/fixes.md
   production-audit/
     SKILL.md
+    agents/openai.yaml
     references/fixes.md
 ```
 

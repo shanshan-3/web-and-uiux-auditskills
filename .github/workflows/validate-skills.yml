@@ -1,0 +1,150 @@
+name: Validate Skills
+
+on:
+  push:
+    paths:
+      - 'skills/**'
+      - 'README.md'
+      - '.github/workflows/validate-skills.yml'
+  pull_request:
+    paths:
+      - 'skills/**'
+      - 'README.md'
+      - '.github/workflows/validate-skills.yml'
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Validate skill structure, frontmatter, links, and line endings
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const errors = [];
+          const fail = (msg) => errors.push(msg);
+
+          const allowedKeys = new Set([
+            'name',
+            'description',
+            'license',
+            'compatibility',
+            'metadata',
+            'allowed-tools',
+            'disable-model-invocation',
+          ]);
+
+          function checkHygiene(filePath, content) {
+            if (content.includes('\r\n')) fail(`${filePath}: contains CRLF line endings`);
+            if (!content.endsWith('\n')) fail(`${filePath}: missing trailing newline`);
+          }
+
+          function checkLinks(filePath, content) {
+            const dir = path.dirname(filePath);
+            const linkRe = /\[[^\]]+\]\(([^)]+)\)/g;
+            let match;
+            while ((match = linkRe.exec(content)) !== null) {
+              const target = match[1].trim();
+              if (/^https?:\/\//.test(target) || target.startsWith('#')) continue;
+              if (target.includes('\\')) fail(`${filePath}: backslash in link "${target}"`);
+              const resolved = path.resolve(dir, target.split('#')[0]);
+              if (!fs.existsSync(resolved)) fail(`${filePath}: broken relative link "${target}"`);
+            }
+          }
+
+          const skillsDir = 'skills';
+          const skillNames = fs.readdirSync(skillsDir).filter((entry) =>
+            fs.statSync(path.join(skillsDir, entry)).isDirectory()
+          );
+
+          for (const skill of skillNames) {
+            const skillPath = path.join(skillsDir, skill);
+            const skillMdPath = path.join(skillPath, 'SKILL.md');
+            if (!fs.existsSync(skillMdPath)) {
+              fail(`${skillMdPath}: missing`);
+              continue;
+            }
+
+            const raw = fs.readFileSync(skillMdPath, 'utf8');
+            checkHygiene(skillMdPath, raw);
+            checkLinks(skillMdPath, raw);
+
+            const lineCount = raw.split('\n').length - (raw.endsWith('\n') ? 1 : 0);
+            if (lineCount > 500) fail(`${skillMdPath}: ${lineCount} lines exceeds 500`);
+
+            const fmMatch = raw.match(/^---\n([\s\S]*?)\n---\n/);
+            if (!fmMatch) {
+              fail(`${skillMdPath}: missing or malformed YAML frontmatter`);
+              continue;
+            }
+
+            const fm = fmMatch[1];
+            const topKeys = [...fm.matchAll(/^([a-z][a-z0-9-]*):/gm)].map((m) => m[1]);
+            for (const key of topKeys) {
+              if (!allowedKeys.has(key)) fail(`${skillMdPath}: unexpected frontmatter key "${key}"`);
+            }
+
+            const nameMatch = fm.match(/^name:\s*(.+)$/m);
+            const nameVal = nameMatch ? nameMatch[1].trim() : '';
+            if (nameVal !== skill) fail(`${skillMdPath}: name "${nameVal}" does not match folder "${skill}"`);
+            if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(nameVal) || nameVal.length > 64) {
+              fail(`${skillMdPath}: invalid name "${nameVal}"`);
+            }
+
+            const descMatch = fm.match(/^description:\s*\|\n((?:  .*\n?)+)/m);
+            const desc = descMatch ? descMatch[1].replace(/^  /gm, '').trim() : '';
+            if (!desc || desc.length > 1024) fail(`${skillMdPath}: description length ${desc.length} out of range 1..1024`);
+            if (/[<>]/.test(desc)) fail(`${skillMdPath}: description contains angle brackets`);
+
+            if (!/^disable-model-invocation:\s*true$/m.test(fm)) {
+              fail(`${skillMdPath}: expected disable-model-invocation: true`);
+            }
+            for (const req of ['license', 'compatibility', 'metadata']) {
+              if (!topKeys.includes(req)) fail(`${skillMdPath}: missing frontmatter key "${req}"`);
+            }
+
+            const openaiYamlPath = path.join(skillPath, 'agents', 'openai.yaml');
+            if (!fs.existsSync(openaiYamlPath)) {
+              fail(`${openaiYamlPath}: missing`);
+            } else {
+              const yamlRaw = fs.readFileSync(openaiYamlPath, 'utf8');
+              checkHygiene(openaiYamlPath, yamlRaw);
+              if (!/allow_implicit_invocation:\s*false/.test(yamlRaw)) {
+                fail(`${openaiYamlPath}: must set allow_implicit_invocation: false`);
+              }
+            }
+
+            const refsDir = path.join(skillPath, 'references');
+            if (fs.existsSync(refsDir)) {
+              for (const ref of fs.readdirSync(refsDir)) {
+                if (!ref.endsWith('.md')) continue;
+                const refPath = path.join(refsDir, ref);
+                const refRaw = fs.readFileSync(refPath, 'utf8');
+                checkHygiene(refPath, refRaw);
+                checkLinks(refPath, refRaw);
+                const refLines = refRaw.split('\n').length - (refRaw.endsWith('\n') ? 1 : 0);
+                if (refLines > 100 && !/^## Contents$/m.test(refRaw)) {
+                  fail(`${refPath}: ${refLines} lines (>100) missing "## Contents" TOC`);
+                }
+              }
+            }
+          }
+
+          const readmeRaw = fs.readFileSync('README.md', 'utf8');
+          checkHygiene('README.md', readmeRaw);
+          checkLinks('README.md', readmeRaw);
+
+          const wfPath = '.github/workflows/validate-skills.yml';
+          checkHygiene(wfPath, fs.readFileSync(wfPath, 'utf8'));
+
+          if (errors.length > 0) {
+            console.error(errors.join('\n'));
+            process.exit(1);
+          }
+          console.log(`Validated ${skillNames.length} skills, README.md, and workflow successfully.`);
+          EOF

@@ -1,9 +1,13 @@
 ---
 name: production-audit
 description: |
-  Audits a web project for production readiness: legal compliance, analytics, error monitoring, infrastructure hardening, database operations, and authentication flows. Triggers on: "production audit", "launch checklist", "ready to deploy", "pre-launch check", "go-live audit", "production readiness". Use when preparing to ship a website or web app to production. Also owns the checks for secrets in client code, HTTPS enforcement, and security headers.
+  Audits a web project for production readiness: legal compliance, analytics, error monitoring, infrastructure hardening, database operations, and authentication flows. Manual-only skill invoked explicitly before shipping to production. Also owns the checks for secrets in client code, HTTPS enforcement, and security headers.
 disable-model-invocation: true
 license: MIT
+compatibility: Read-only audit targeting JS/TS web apps and Laravel/PHP. Manual-only (disable-model-invocation for Claude Code/Copilot; agents/openai.yaml for Codex).
+metadata:
+  author: shanshan
+  version: "1.1"
 ---
 
 Scan the project for production readiness. For every item in each category below, determine its status and output a report. Read source files, config files, environment schemas, and public assets to verify. Do not assume.
@@ -13,9 +17,9 @@ Scan the project for production readiness. For every item in each category below
 1. Identify the project root and the stack. Locate `package.json`, `composer.json` or `artisan` (Laravel), the framework config, and the deployment config (`vercel.json`, `netlify.toml`, `Dockerfile`, and so on). Note the database and auth provider in use (Supabase, Prisma, Eloquent, Auth.js, Laravel Breeze or Fortify).
 2. Run each checklist category. For each item: read the relevant file(s), determine status, record result.
 3. Output the full report as a markdown table per category (see format below).
-4. After every table, list each Missing and Partial item with a severity and a concrete fix. See [fixes.md](references/fixes.md) for fix templates.
+4. After all category tables, output a single "Fixes (sorted by severity)" list covering every Missing and Partial item with a severity and a concrete fix. See [fixes.md](references/fixes.md) for fix templates.
 5. End the report with a "Manual checks" list covering every item marked Manual.
-6. Done when every item has a status and every gap has a named fix.
+6. Done when every item has a status, every Applied, Missing, and Partial row cites a file and line, every Missing and Partial item has a named fix sorted by severity, and every Manual item appears in the Manual checks list.
 
 ## Rules
 
@@ -117,6 +121,6 @@ Use these defaults. Raise or lower a severity only with a stated reason.
 
 | Severity | Items |
 |---|---|
-| Critical | Passwords not hashed; secrets exposed in client code or committed to git; storage buckets publicly listable; no idempotency on payment submissions; login or reset flow reveals whether an email exists AND has no rate limiting; open redirect after login; missing privacy policy or cookie consent where tracking scripts load |
-| High | Missing security headers or HTTPS redirect; no server-side error monitoring; no connection pooling in serverless; unsafe account deletion; missing Terms of Service; analytics loading before consent; no backups; session expiry failing silently; password reset token not time-limited or single-use |
-| Low | Missing `.env.example`; legal pages not linked in footer; cookie consent not persisted; no uptime monitor; weak but present CSP |
+| Critical | Passwords not hashed; secrets exposed in client code or committed to git; `.env` not in `.gitignore`; storage buckets publicly listable; no idempotency on payment submissions; login or reset flow reveals whether an email exists AND has no rate limiting; open redirect after login; missing privacy policy or cookie consent where tracking scripts load |
+| High | Missing security headers or HTTPS redirect; no server-side error monitoring; no client-side error monitoring; no connection pooling in serverless; unsafe account deletion; missing privacy policy (when no tracking scripts load) or missing Terms of Service; analytics loading before consent; no backups; session expiry failing silently; weak signup password rules or missing breached-password check; login or reset flow reveals whether an email exists (even with rate limiting); password reset token not time-limited or single-use |
+| Low | Missing `.env.example`; missing website analytics; legal pages not linked in footer; cookie consent not persisted; no uptime monitor; missing post-auth redirect to intended destination (when safe); weak but present CSP |

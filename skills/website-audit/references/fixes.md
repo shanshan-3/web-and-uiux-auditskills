@@ -2,12 +2,12 @@
 
 Referenced by `website-audit` SKILL.md. Each section maps to a checklist item and provides a concrete fix.
 
-Secrets in client code, HTTPS enforcement, and security headers are covered by `production-audit` (see its `references/fixes.md`).
+Secrets in client code, HTTPS enforcement, and security headers are covered by `/production-audit`.
 
 ## Contents
 
 - Responsiveness
-- Performance
+- Performance & Optimization
 - SEO
 - Validation & Security
 - Animations & Motion
@@ -52,7 +52,7 @@ Outside React, use `matchMedia` the same way and only import and initialize the 
 
 ---
 
-## Performance
+## Performance & Optimization
 
 **Images not .webp**
 Convert with `cwebp` (install with `brew install webp` or `sudo apt install webp`):
@@ -100,6 +100,17 @@ Or with CSS: `aspect-ratio: 4 / 3;` on the container.
 }
 ```
 Download only needed weights from https://fontsource.org or use a variable font with a declared range.
+
+**Missing alt text on images**
+Every `<img>` must have `alt`:
+```html
+<!-- Meaningful image -->
+<img src="/team.webp" alt="Engineering team at the company retreat" />
+
+<!-- Decorative image -->
+<img src="/divider.svg" alt="" role="presentation" />
+```
+In Next.js, `next/image` requires `alt` by default, and the lint rule `jsx-a11y/alt-text` catches missing ones.
 
 **No image CDN / compression**
 Cloudinary auto-format and compress:
@@ -246,8 +257,10 @@ export async function POST(req: Request) {
 Never return `err.message` or `err.stack` to the client in production.
 
 **RLS not enabled (Supabase)**
-In Supabase dashboard, Table Editor, select the table, Enable RLS. Then add policies:
+Enable RLS in a migration (or in the Supabase dashboard under Table Editor), then add policies:
 ```sql
+alter table profiles enable row level security;
+
 -- Users can only read their own rows
 create policy "Users see own data" on profiles
   for select using (auth.uid() = user_id);
@@ -282,17 +295,6 @@ const outcome = await res.json();
 if (!outcome.success) return Response.json({ error: 'Verification failed' }, { status: 400 });
 ```
 A honeypot field is a lightweight alternative: add a hidden input that real users never fill, and reject any submission where it has a value.
-
-**Missing alt text on images**
-Every `<img>` must have `alt`:
-```html
-<!-- Meaningful image -->
-<img src="/team.webp" alt="Team photo at the 2026 company retreat" />
-
-<!-- Decorative image -->
-<img src="/divider.svg" alt="" role="presentation" />
-```
-In Next.js, `next/image` requires `alt` by default, and the lint rule `jsx-a11y/alt-text` catches missing ones.
 
 ---
 
@@ -396,8 +398,9 @@ Use `position: sticky` with an incrementing offset and z-index instead of manual
 ```ts
 useEffect(() => {
   const lenis = new Lenis({ duration: 1.2, easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)) });
+  let rafId = 0;
   function raf(time: number) { lenis.raf(time); rafId = requestAnimationFrame(raf); }
-  let rafId = requestAnimationFrame(raf);
+  rafId = requestAnimationFrame(raf);
   return () => { lenis.destroy(); cancelAnimationFrame(rafId); };
 }, []);
 ```
@@ -431,13 +434,21 @@ useEffect(() => {
 
 **WebGL - no context loss handling**
 ```ts
-canvas.addEventListener('webglcontextlost', (e) => {
+function onContextLost(e: Event) {
   e.preventDefault();
   cancelAnimationFrame(rafId);
-});
-canvas.addEventListener('webglcontextrestored', () => {
+}
+function onContextRestored() {
   initWebGL(); // re-initialise shaders and buffers
-});
+}
+canvas.addEventListener('webglcontextlost', onContextLost);
+canvas.addEventListener('webglcontextrestored', onContextRestored);
+
+// Cleanup on unmount:
+return () => {
+  canvas.removeEventListener('webglcontextlost', onContextLost);
+  canvas.removeEventListener('webglcontextrestored', onContextRestored);
+};
 ```
 Add a static fallback image inside the canvas container for unsupported browsers:
 ```html

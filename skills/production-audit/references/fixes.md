@@ -159,20 +159,20 @@ module.exports = {
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-          { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
+          { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' },
+          {
+            key: 'Content-Security-Policy-Report-Only',
+            value: "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'",
+          },
         ],
       },
     ];
   },
 };
 ```
-Only add `preload` to the HSTS header once every subdomain serves HTTPS, because preload is hard to undo.
+Only add `; preload` to `Strict-Transport-Security` once every subdomain serves HTTPS, because preload is hard to undo.
 
-Content-Security-Policy: start in report-only mode so you can see what would break before enforcing it:
-```js
-{ key: 'Content-Security-Policy-Report-Only', value: "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'" }
-```
-Avoid `'unsafe-inline'` and `'unsafe-eval'` in `script-src` for the enforced policy. Next.js supports nonce-based CSP through middleware; see the Next.js "Content Security Policy" guide.
+Start `Content-Security-Policy` in report-only mode so you can see what would break before enforcing it. Avoid `'unsafe-inline'` and `'unsafe-eval'` in `script-src` for the enforced policy. Next.js supports nonce-based CSP through middleware; see the Next.js "Content Security Policy" guide.
 
 Vercel - add to `vercel.json`:
 ```json
@@ -182,7 +182,13 @@ Vercel - add to `vercel.json`:
       "source": "/(.*)",
       "headers": [
         { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "X-Frame-Options", "value": "DENY" }
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains" },
+        {
+          "key": "Content-Security-Policy-Report-Only",
+          "value": "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'"
+        }
       ]
     }
   ]
@@ -282,12 +288,28 @@ ALTER TABLE payments ADD CONSTRAINT payments_idempotency_key_unique UNIQUE (idem
 ```
 ```ts
 try {
-  const payment = await db.payment.create({ data: { idempotencyKey, amount, currency } });
-  // charge the customer, then return the result
+  const payment = await db.payment.create({
+    data: { idempotencyKey, amount, currency, status: 'pending' },
+  });
+  try {
+    const charge = await chargeCustomer(payment);
+    const updated = await db.payment.update({
+      where: { id: payment.id },
+      data: { status: 'succeeded', providerId: charge.id },
+    });
+    return Response.json(updated);
+  } catch (chargeErr) {
+    await db.payment.update({ where: { id: payment.id }, data: { status: 'failed' } });
+    throw chargeErr;
+  }
 } catch (err: any) {
   if (err.code === 'P2002') { // Prisma unique constraint violation
     const existing = await db.payment.findUnique({ where: { idempotencyKey } });
-    return Response.json(existing); // return the earlier result, do not charge again
+    if (existing?.status === 'succeeded') return Response.json(existing);
+    if (existing?.status === 'pending') {
+      return Response.json({ error: 'Payment already in progress' }, { status: 409 });
+    }
+    return Response.json({ error: 'Previous attempt failed; start a new checkout' }, { status: 422 });
   }
   throw err;
 }
@@ -338,9 +360,21 @@ export async function isBreached(password: string): Promise<boolean> {
   const sha1 = createHash('sha1').update(password).digest('hex').toUpperCase();
   const prefix = sha1.slice(0, 5);
   const suffix = sha1.slice(5);
-  const res = await fetch(`https://api.pwnedpasswords.com/range/${prefix}`);
-  const text = await res.text();
-  return text.split('\n').some((line) => line.startsWith(suffix));
+  try {
+    const res = await fetch(`https://api.pwnedpasswords.com/range/${prefix}`, {
+      headers: { 'Add-Padding': 'true' }, // pads responses so length does not leak matches
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return false; // fail open so an HIBP outage does not block signups
+    const text = await res.text();
+    return text.split('\n').some((line) => {
+      const [hashSuffix, count] = line.trim().split(':');
+      return hashSuffix === suffix && Number(count) > 0;
+    });
+  } catch (err) {
+    console.warn('HIBP range check unavailable', err);
+    return false;
+  }
 }
 ```
 
@@ -353,7 +387,7 @@ if (!validPassword) return res.status(401).json({ error: 'Wrong password' });
 // GOOD: neutral response for both cases
 return res.status(401).json({ error: 'Invalid email or password' });
 ```
-Also rate-limit the login route (see `website-audit` fixes, "No rate limiting on API routes") and compare passwords even when the user is not found, so response time does not reveal which emails exist.
+Rate-limit the login route—for example 5 requests per minute per IP via Upstash Ratelimit, `express-rate-limit`, or Laravel `throttle` middleware—and compare passwords even when the user is not found, so response time does not reveal which emails exist.
 
 **Password reset flow incomplete**
 Store only a hash of the token, expire it, and make it single use:
@@ -394,7 +428,7 @@ Handle 401 responses in one place and send the user to login with a message:
 async function api(input: RequestInfo, init?: RequestInit) {
   const res = await fetch(input, init);
   if (res.status === 401) {
-    const redirectTo = encodeURIComponent(window.location.pathname);
+    const redirectTo = encodeURIComponent(window.location.pathname + window.location.search);
     window.location.assign(`/login?expired=1&redirect=${redirectTo}`);
   }
   return res;

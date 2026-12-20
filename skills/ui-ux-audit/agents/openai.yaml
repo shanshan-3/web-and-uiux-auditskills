@@ -1,0 +1,6 @@
+interface:
+  display_name: "UI/UX Audit"
+  short_description: "Audit web components and pages for interaction polish, loading states, forms, and accessibility."
+
+policy:
+  allow_implicit_invocation: false
